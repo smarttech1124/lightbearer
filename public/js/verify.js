@@ -32,22 +32,18 @@
           <div class="detail-row"><span class="k">Name</span><span class="v">${window.LB.escapeHtml(p.first_name + ' ' + p.last_name)}</span></div>
           <div class="detail-row"><span class="k">Reference</span><span class="v">${window.LB.escapeHtml(p.reference)}</span></div>
           <div class="detail-row"><span class="k">Group</span><span class="v text-gold">${window.LB.escapeHtml(p.group_name)}</span></div>
-          <div class="detail-row"><span class="k">Payment</span><span class="v">${window.LB.statusMeta(p.payment_status).label}</span></div>
         </div>
       </div>`;
   }
 
   function renderEligible(p) {
     const extra = personRows(p) + `<div style="padding:0 1.8rem 1.8rem"><button class="btn btn-success btn-block btn-lg" id="checkin-btn"><span class="btn-label">✓ Check in &amp; Admit</span></button></div>`;
-    $('result').innerHTML = card('ok', 'Valid ticket', 'Payment confirmed — ready to admit.', extra);
+    $('result').innerHTML = card('ok', 'Valid ticket', 'Registered — ready to admit.', extra);
     $('checkin-btn').addEventListener('click', doCheckIn);
   }
 
   function renderAlready(p) {
     $('result').innerHTML = card('warn', 'Already checked in', `Admitted at ${p.checked_in_at || 'earlier'}.`, personRows(p));
-  }
-  function renderNotConfirmed(p) {
-    $('result').innerHTML = card('bad', 'Not admitted', 'Payment is not confirmed for this participant.', personRows(p));
   }
   function renderAdmitted(p) {
     $('result').innerHTML = card('ok', 'Admitted ✓', `${p.first_name} ${p.last_name} — ${p.group_name}`, personRows(p));
@@ -85,8 +81,7 @@
     info = data;
     $('result').classList.remove('util-hidden');
     if (data.alreadyCheckedIn) renderAlready(data.participant);
-    else if (data.eligible) renderEligible(data.participant);
-    else renderNotConfirmed(data.participant);
+    else renderEligible(data.participant);
   }
 
   document.addEventListener('DOMContentLoaded', init);

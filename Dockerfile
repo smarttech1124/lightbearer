@@ -21,9 +21,6 @@ RUN pnpm install --frozen-lockfile --prod
 # App source
 COPY . .
 
-# Receipts persist on a mounted volume in production (UPLOADS_DIR=/var/data/uploads)
-VOLUME ["/var/data"]
-
 EXPOSE 4000
 # Sync the schema to the database, then start.
 CMD ["sh", "-c", "pnpm prisma db push --skip-generate && node server.js"]

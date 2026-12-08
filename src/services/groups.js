@@ -6,8 +6,7 @@ const { prisma } = require('../db');
 
 /**
  * Pick the next group for a new participant: the least-full group, random
- * tie-break. Call inside the registration transaction (pass `tx`) so the counts
- * cannot shift under a concurrent registration.
+ * tie-break. Call inside the registration transaction (pass `tx`).
  */
 async function pickGroup(client = prisma) {
   const groups = config.event.groups;
@@ -23,20 +22,18 @@ async function pickGroup(client = prisma) {
 
 async function groupStats() {
   const groups = config.event.groups;
-  const [rows, confirmed, checkedIn, male, female] = await Promise.all([
+  const [rows, checkedIn, male, female] = await Promise.all([
     prisma.participant.groupBy({ by: ['group_name'], _count: { _all: true } }),
-    prisma.participant.groupBy({ by: ['group_name'], where: { payment_status: 'confirmed' }, _count: { _all: true } }),
     prisma.participant.groupBy({ by: ['group_name'], where: { checked_in: true }, _count: { _all: true } }),
     prisma.participant.groupBy({ by: ['group_name'], where: { gender: 'Male' }, _count: { _all: true } }),
     prisma.participant.groupBy({ by: ['group_name'], where: { gender: 'Female' }, _count: { _all: true } }),
   ]);
   const map = (arr) => new Map(arr.map((r) => [r.group_name, r._count._all]));
-  const total = map(rows), conf = map(confirmed), chk = map(checkedIn), m = map(male), f = map(female);
+  const total = map(rows), chk = map(checkedIn), m = map(male), f = map(female);
 
   return groups.map((g) => ({
     group: g,
     total: total.get(g) || 0,
-    confirmed: conf.get(g) || 0,
     checked_in: chk.get(g) || 0,
     male: m.get(g) || 0,
     female: f.get(g) || 0,

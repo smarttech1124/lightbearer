@@ -1,6 +1,6 @@
 # Render Blueprint — Postgres (Prisma) + web service.
 # Render → New → Blueprint → connect this repo. Set the "sync: false" secrets in
-# the dashboard. Receipts are stored on the mounted disk; the database is Postgres.
+# the dashboard. Registration is free (no payment, no uploads → no disk needed).
 databases:
   - name: lb-postgres
     databaseName: lightbearers
@@ -19,10 +19,6 @@ services:
     startCommand: node server.js
     healthCheckPath: /api/health
     autoDeploy: true
-    disk:
-      name: lb-uploads
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: NODE_VERSION
         value: "22.11.0"
@@ -32,8 +28,6 @@ services:
         fromDatabase:
           name: lb-postgres
           property: connectionString
-      - key: UPLOADS_DIR
-        value: /var/data/uploads
       - key: JWT_SECRET
         generateValue: true
       # PUBLIC_BASE_URL auto-detects the Render URL; set only for a custom domain
@@ -50,20 +44,6 @@ services:
         sync: false
       - key: MAIL_FROM
         sync: false
-      - key: ADMIN_NOTIFY_EMAIL
-        sync: false
-      - key: BANK_NAME
-        sync: false
-      - key: BANK_ACCOUNT_NAME
-        sync: false
-      - key: BANK_ACCOUNT_NUMBER
-        sync: false
-      # --- Event / pricing ---
+      # --- Event ---
       - key: EVENT_NAME
         value: Light Bearers Picnic Hangout
-      - key: EARLY_BIRD_LIMIT
-        value: "20"
-      - key: EARLY_BIRD_FEE
-        value: "1500"
-      - key: REGULAR_FEE
-        value: "2000"

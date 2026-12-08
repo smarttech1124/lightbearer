@@ -1,13 +1,10 @@
 'use strict';
 
 const express = require('express');
-const fs = require('fs');
-const path = require('path');
 const config = require('../config');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { prisma } = require('../db');
 const participantsSvc = require('../services/participants');
-const paymentsSvc = require('../services/payments');
 const statsSvc = require('../services/stats');
 const { groupStats } = require('../services/groups');
 const notifications = require('../services/notifications');
@@ -28,8 +25,7 @@ function fireAndForget(fn, label) {
 function searchOpts(q) {
   return {
     q: q.q, gender: q.gender, worker: q.worker, department: q.department,
-    group: q.group, status: q.status, tier: q.tier, checkedIn: q.checkedIn,
-    sort: q.sort, dir: q.dir, page: q.page, pageSize: q.pageSize,
+    group: q.group, checkedIn: q.checkedIn, sort: q.sort, dir: q.dir, page: q.page, pageSize: q.pageSize,
   };
 }
 
@@ -46,16 +42,8 @@ router.get('/participants', async (req, res) => {
 router.get('/participants/:id', async (req, res) => {
   const p = await participantsSvc.byId(req.params.id);
   if (!p) return res.status(404).json({ error: 'Participant not found.' });
-  const receiptRows = await paymentsSvc.allReceipts(p.id);
-  const receipts = receiptRows.map((r) => ({
-    id: r.id, original_name: r.original_name, mime: r.mime, size: r.size,
-    is_current: !!r.is_current, uploaded_at: r.uploaded_at, url: `/api/admin/receipts/${r.id}/file`,
-  }));
-  const [verifier, checker] = await Promise.all([
-    p.verified_by ? admins.byId(p.verified_by).then(admins.publicView) : null,
-    p.checked_in_by ? admins.byId(p.checked_in_by).then(admins.publicView) : null,
-  ]);
-  res.json({ participant: p, receipts, verifier, checker });
+  const checker = p.checked_in_by ? admins.publicView(await admins.byId(p.checked_in_by)) : null;
+  res.json({ participant: p, checker });
 });
 
 router.patch('/participants/:id', requireRole('admin', 'superadmin'), async (req, res) => {
@@ -73,31 +61,10 @@ router.patch('/participants/:id', requireRole('admin', 'superadmin'), async (req
   res.json({ participant: updated });
 });
 
-router.post('/participants/:id/confirm', async (req, res) => {
-  const p = await participantsSvc.byId(req.params.id);
-  if (!p) return res.status(404).json({ error: 'Participant not found.' });
-  const amount = req.body.amount_paid != null && req.body.amount_paid !== ''
-    ? parseInt(req.body.amount_paid, 10) : p.fee_amount;
-  const updated = await paymentsSvc.confirmPayment(p.id, req.admin.id, amount, req.body.remark || null);
-  await audit.log({ admin: req.admin, action: 'confirm_payment', entity: 'participant', entityId: p.id, details: { amount, remark: req.body.remark || null }, ip: req.ip });
-  fireAndForget(() => email.sendPaymentConfirmedEmail(updated), 'confirm-email');
-  res.json({ participant: updated });
-});
-
-router.post('/participants/:id/reject', async (req, res) => {
-  const p = await participantsSvc.byId(req.params.id);
-  if (!p) return res.status(404).json({ error: 'Participant not found.' });
-  const reason = req.body.reason || req.body.remark || null;
-  const updated = await paymentsSvc.rejectPayment(p.id, req.admin.id, reason);
-  await audit.log({ admin: req.admin, action: 'reject_payment', entity: 'participant', entityId: p.id, details: { reason }, ip: req.ip });
-  fireAndForget(() => email.sendPaymentRejectedEmail(updated, reason), 'reject-email');
-  res.json({ participant: updated });
-});
-
 router.post('/participants/:id/checkin', async (req, res) => {
   const result = await participantsSvc.checkIn(req.params.id, req.admin.id);
   if (!result.ok) {
-    const msg = { not_found: 'Participant not found.', not_confirmed: 'Cannot check in: payment is not confirmed.', already: 'Already checked in.' }[result.reason] || 'Check-in failed.';
+    const msg = { not_found: 'Participant not found.', already: 'Already checked in.' }[result.reason] || 'Check-in failed.';
     return res.status(result.reason === 'not_found' ? 404 : 409).json({ error: msg, participant: result.participant });
   }
   await audit.log({ admin: req.admin, action: 'check_in', entity: 'participant', entityId: req.params.id, ip: req.ip });
@@ -110,25 +77,11 @@ router.post('/participants/:id/undo-checkin', requireRole('admin', 'superadmin')
   res.json({ participant: updated });
 });
 
-// ---------- Receipts ----------
-router.get('/receipts/:receiptId/file', async (req, res) => {
-  const r = await prisma.receipt.findUnique({ where: { id: Number(req.params.receiptId) } });
-  if (!r) return res.status(404).json({ error: 'Receipt not found.' });
-  const safe = path.basename(r.stored_name);
-  const full = path.join(config.paths.uploads, safe);
-  if (!full.startsWith(config.paths.uploads) || !fs.existsSync(full)) {
-    return res.status(404).json({ error: 'Receipt file missing.' });
-  }
-  res.set('Content-Type', r.mime || 'application/octet-stream');
-  res.set('Content-Disposition', `inline; filename="${(r.original_name || safe).replace(/"/g, '')}"`);
-  fs.createReadStream(full).pipe(res);
-});
-
-// ---------- Verify / check-in by token ----------
+// ---------- Verify / check-in by token (QR scan) ----------
 router.get('/verify/:token', async (req, res) => {
   const p = await participantsSvc.byToken(req.params.token);
   if (!p) return res.status(404).json({ error: 'Invalid or unknown code.' });
-  res.json({ participant: p, eligible: p.payment_status === 'confirmed', alreadyCheckedIn: !!p.checked_in });
+  res.json({ participant: p, eligible: !p.checked_in, alreadyCheckedIn: !!p.checked_in });
 });
 
 router.post('/verify/:token/checkin', async (req, res) => {
@@ -136,7 +89,7 @@ router.post('/verify/:token/checkin', async (req, res) => {
   if (!p) return res.status(404).json({ error: 'Invalid or unknown code.' });
   const result = await participantsSvc.checkIn(p.id, req.admin.id);
   if (!result.ok) {
-    const msg = { not_confirmed: 'Payment not confirmed — cannot check in.', already: 'This participant is already checked in.' }[result.reason] || 'Check-in failed.';
+    const msg = { already: 'This participant is already checked in.' }[result.reason] || 'Check-in failed.';
     return res.status(409).json({ error: msg, participant: result.participant });
   }
   await audit.log({ admin: req.admin, action: 'check_in_qr', entity: 'participant', entityId: p.id, ip: req.ip });
@@ -164,15 +117,9 @@ router.post('/notifications/:id/retry', requireRole('admin', 'superadmin'), asyn
   if (!n) return res.status(404).json({ error: 'Notification not found.' });
   const p = n.participant_id ? await participantsSvc.byId(n.participant_id) : null;
   if (!p) return res.status(400).json({ error: 'Cannot retry: participant missing.' });
+  if (n.kind !== 'registration') return res.status(400).json({ error: 'This notification type cannot be retried.' });
 
-  let job;
-  if (n.kind === 'registration') job = () => email.sendRegistrationEmail(p);
-  else if (n.kind === 'payment_confirmed') job = () => email.sendPaymentConfirmedEmail(p);
-  else if (n.kind === 'payment_rejected') job = () => email.sendPaymentRejectedEmail(p, p.admin_remark);
-  else if (n.kind === 'receipt_admin') job = () => email.sendReceiptAdminEmail(p);
-  else return res.status(400).json({ error: 'This notification type cannot be retried.' });
-
-  fireAndForget(job, 'notif-retry');
+  fireAndForget(() => email.sendRegistrationEmail(p), 'notif-retry');
   await audit.log({ admin: req.admin, action: 'retry_notification', entity: 'notification', entityId: n.id, ip: req.ip });
   res.json({ ok: true, message: 'Retry triggered.' });
 });
@@ -187,7 +134,7 @@ router.get('/export', requireRole('admin', 'superadmin'), async (req, res) => {
   const format = String(req.query.format || 'xlsx').toLowerCase();
   const baseOpts = { ...searchOpts(req.query), sort: req.query.sort || 'created_at', dir: req.query.dir || 'asc', pageSize: 200 };
   const first = await participantsSvc.search({ ...baseOpts, page: 1 });
-  let rows = first.rows;
+  const rows = first.rows;
   for (let pg = 2; pg <= first.pages; pg++) {
     rows.push(...(await participantsSvc.search({ ...baseOpts, page: pg })).rows);
   }
@@ -220,34 +167,20 @@ router.get('/export', requireRole('admin', 'superadmin'), async (req, res) => {
 
 // ---------- Settings ----------
 router.get('/settings', async (req, res) => {
-  const [registrationOpen, bank, notifyEmail] = await Promise.all([
-    settingsSvc.registrationOpen(), settingsSvc.bank(), settingsSvc.notifyEmail(),
-  ]);
-  res.json({ registrationOpen, event: config.event, bank, notifyEmail, mailProvider: config.mail.provider, mailEnabled: config.mail.enabled });
+  res.json({
+    registrationOpen: await settingsSvc.registrationOpen(),
+    event: config.event,
+    mailProvider: config.mail.provider,
+    mailEnabled: config.mail.enabled,
+  });
 });
 
 router.post('/settings', requireRole('superadmin'), async (req, res) => {
-  const changed = [];
-  if ('registrationOpen' in req.body) { await settingsSvc.setRegistrationOpen(!!req.body.registrationOpen); changed.push('registration'); }
-  if (req.body.bank && typeof req.body.bank === 'object') {
-    const b = req.body.bank;
-    if ((b.name && String(b.name).trim().length < 2) || (b.accountNumber && !/^[0-9]{6,}$/.test(String(b.accountNumber).trim()))) {
-      return res.status(422).json({ error: 'Enter a valid bank name and a numeric account number (6+ digits).' });
-    }
-    await settingsSvc.setBank({ name: b.name, accountName: b.accountName, accountNumber: b.accountNumber });
-    changed.push('bank');
+  if ('registrationOpen' in req.body) {
+    await settingsSvc.setRegistrationOpen(!!req.body.registrationOpen);
+    await audit.log({ admin: req.admin, action: 'toggle_registration', details: { open: !!req.body.registrationOpen }, ip: req.ip });
   }
-  if ('notifyEmail' in req.body) {
-    const em = String(req.body.notifyEmail || '').trim();
-    if (em && !isEmail(em)) return res.status(422).json({ error: 'Enter a valid notification email.' });
-    await settingsSvc.setNotifyEmail(em);
-    changed.push('notifyEmail');
-  }
-  if (changed.length) await audit.log({ admin: req.admin, action: 'update_settings', details: changed, ip: req.ip });
-  const [registrationOpen, bank, notifyEmail] = await Promise.all([
-    settingsSvc.registrationOpen(), settingsSvc.bank(), settingsSvc.notifyEmail(),
-  ]);
-  res.json({ registrationOpen, bank, notifyEmail });
+  res.json({ registrationOpen: await settingsSvc.registrationOpen() });
 });
 
 // ---------- Admin management ----------

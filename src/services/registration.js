@@ -19,21 +19,17 @@ function makeReference() {
 }
 
 function isWriteConflict(err) {
-  // Prisma: P2034 = transaction write conflict / deadlock (serialization failure)
-  return err && err.code === 'P2034';
+  return err && err.code === 'P2034'; // serialization / write conflict
 }
 function isUniqueOn(err, field) {
   return err && err.code === 'P2002' && Array.isArray(err.meta?.target) && err.meta.target.includes(field);
 }
 
 /**
- * Atomically register a participant:
- *  - early-bird vs regular fee by registration order
- *  - balanced, random group
- *  - unique reference + verification token
- * Runs in a Serializable transaction (on Postgres) so concurrent registrations
- * can't over-allocate early-bird slots or unbalance groups. Retries on write
- * conflicts and on the (astronomically rare) reference/token collision.
+ * Register a participant (free — no payment) and auto-assign a balanced, random
+ * group. Runs in a Serializable transaction (on Postgres) so concurrent
+ * registrations keep groups balanced; retries on write conflicts and the
+ * (astronomically rare) reference/token collision.
  */
 async function register(data) {
   const txOpts = IS_SQLITE ? {} : { isolationLevel: Prisma.TransactionIsolationLevel.Serializable };
@@ -57,9 +53,6 @@ async function register(data) {
           );
         }
 
-        const existing = await tx.participant.count();
-        const isEarly = existing < config.event.earlyBirdLimit;
-
         const group_name = await pickGroup(tx);
 
         return tx.participant.create({
@@ -74,9 +67,6 @@ async function register(data) {
             is_worker: !!data.is_worker,
             department: data.is_worker ? data.department : null,
             group_name,
-            fee_tier: isEarly ? 'early_bird' : 'regular',
-            fee_amount: isEarly ? config.event.earlyBirdFee : config.event.regularFee,
-            payment_status: 'awaiting_payment',
           },
         });
       }, txOpts);
@@ -85,9 +75,7 @@ async function register(data) {
       if (isUniqueOn(err, 'email')) {
         throw new RegistrationError('This email address is already registered.', 'DUPLICATE_EMAIL', 409);
       }
-      if (isWriteConflict(err) || isUniqueOn(err, 'reference') || isUniqueOn(err, 'verify_token')) {
-        continue; // retry with a fresh reference/token / re-read counts
-      }
+      if (isWriteConflict(err) || isUniqueOn(err, 'reference') || isUniqueOn(err, 'verify_token')) continue;
       throw err;
     }
   }

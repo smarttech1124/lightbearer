@@ -1,61 +1,20 @@
-/* Landing + registration page logic */
+/* Landing + registration page logic (free registration) */
 (function () {
   'use strict';
-  const { api, toast, money } = window.LB;
-
-  let cfg = null;
+  const { api, toast } = window.LB;
   const $ = (id) => document.getElementById(id);
 
   async function loadConfig() {
     const { ok, data } = await api('/api/config');
     if (!ok) { toast('Could not load event details. Please refresh.', 'error'); return; }
-    cfg = data;
-    const sym = data.event.currencySymbol;
-
-    // Pricing cards
-    $('price-early-amount').textContent = money(data.event.earlyBirdFee, sym);
-    $('price-regular-amount').textContent = money(data.event.regularFee, sym);
-    document.querySelectorAll('[data-eb-limit]').forEach((e) => (e.textContent = data.event.earlyBirdLimit));
-
-    // Hero stats
-    $('stat-groups').textContent = data.event.groups.length;
-    $('stat-registered').textContent = data.counters.registered;
-    $('stat-fee').textContent = money(data.counters.currentFee, sym);
-
-    // Early bird banner
-    const banner = $('earlybird-banner');
-    if (data.counters.earlyBirdActive) {
-      banner.hidden = false;
-      $('earlybird-text').textContent = `Early Bird live — only ${data.counters.earlyBirdRemaining} of ${data.event.earlyBirdLimit} discounted slots left!`;
-    } else {
-      banner.hidden = true;
-    }
-
-    // Fee callout in the form
-    renderFee();
-
-    // Registration open/closed
+    if ($('stat-groups')) $('stat-groups').textContent = data.event.groups.length;
+    if ($('stat-registered')) $('stat-registered').textContent = data.counters.registered;
     if (!data.registrationOpen) {
       $('closed-notice').classList.remove('util-hidden');
       $('register-form').querySelectorAll('input,select,button').forEach((el) => (el.disabled = true));
     }
   }
 
-  function renderFee() {
-    if (!cfg) return;
-    const sym = cfg.event.currencySymbol;
-    const c = cfg.counters;
-    $('fee-amount').textContent = money(c.currentFee, sym);
-    if (c.earlyBirdActive) {
-      $('fee-label').textContent = 'Early Bird fee (limited)';
-      $('fee-note').textContent = `${c.earlyBirdRemaining} discounted slot${c.earlyBirdRemaining === 1 ? '' : 's'} remaining`;
-    } else {
-      $('fee-label').textContent = 'Registration fee';
-      $('fee-note').textContent = 'Standard rate';
-    }
-  }
-
-  // Worker / department conditional fields
   function wireConditionals() {
     const deptField = $('dept-field');
     const deptOtherField = $('dept-other-field');
@@ -86,10 +45,7 @@
   function showErrors(fields) {
     Object.entries(fields || {}).forEach(([name, msg]) => {
       const box = document.querySelector(`[data-error="${name}"]`);
-      if (box) {
-        box.textContent = msg;
-        box.closest('.field').classList.add('has-error');
-      }
+      if (box) { box.textContent = msg; box.closest('.field').classList.add('has-error'); }
       const input = document.getElementById(name);
       if (input) input.classList.add('invalid');
     });
@@ -146,19 +102,14 @@
     if (ok) {
       label.textContent = 'Success! Redirecting…';
       toast('Registration successful! 🎉', 'success');
-      const token = res.participant.verify_token;
-      setTimeout(() => { window.location.href = `/ticket/${token}?new=1`; }, 700);
+      setTimeout(() => { window.location.href = `/ticket/${res.participant.verify_token}?new=1`; }, 700);
       return;
     }
 
     btn.disabled = false;
     label.textContent = original;
-    if (status === 422 && res.fields) {
-      showErrors(res.fields);
-      toast('Please correct the highlighted fields.', 'error');
-    } else {
-      toast(res.error || 'Registration failed. Please try again.', 'error');
-    }
+    if (status === 422 && res.fields) { showErrors(res.fields); toast('Please correct the highlighted fields.', 'error'); }
+    else toast(res.error || 'Registration failed. Please try again.', 'error');
   }
 
   document.addEventListener('DOMContentLoaded', () => {

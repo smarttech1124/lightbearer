@@ -18,10 +18,8 @@ const ALLOWED_SORT = {
   name: 'last_name',
   reference: 'reference',
   group: 'group_name',
-  status: 'payment_status',
 };
 
-// case-insensitive contains (mode is Postgres-only; sqlite LIKE is already CI for ASCII)
 function ci(value) {
   return IS_SQLITE ? { contains: value } : { contains: value, mode: 'insensitive' };
 }
@@ -45,8 +43,6 @@ async function search(opts = {}) {
   if (opts.worker === 'yes' || opts.worker === 'no') AND.push({ is_worker: opts.worker === 'yes' });
   if (opts.department) AND.push({ department: opts.department });
   if (opts.group && config.event.groups.includes(opts.group)) AND.push({ group_name: opts.group });
-  if (opts.status) AND.push({ payment_status: opts.status });
-  if (opts.tier && ['early_bird', 'regular'].includes(opts.tier)) AND.push({ fee_tier: opts.tier });
   if (opts.checkedIn === 'yes' || opts.checkedIn === 'no') AND.push({ checked_in: opts.checkedIn === 'yes' });
 
   const where = AND.length ? { AND } : {};
@@ -90,7 +86,6 @@ async function update(id, fields) {
 async function checkIn(id, adminId) {
   const p = await byId(id);
   if (!p) return { ok: false, reason: 'not_found' };
-  if (p.payment_status !== 'confirmed') return { ok: false, reason: 'not_confirmed', participant: p };
   if (p.checked_in) return { ok: false, reason: 'already', participant: p };
   const updated = await prisma.participant.update({
     where: { id: p.id },
