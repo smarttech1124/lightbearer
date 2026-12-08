@@ -87,4 +87,12 @@ function createApp() {
 // serverless handler (api/index.js).
 const app = createApp();
 
-module.exports = { createApp, app, ready };
+// IMPORTANT: export the Express app itself as the default export (module.exports
+// is a function / request handler). Some hosts (e.g. Vercel) build this file
+// directly as a serverless function and require the default export to be a
+// function or server. Named helpers are attached as properties for the rest of
+// the codebase (server.js, api/index.js).
+module.exports = app;
+module.exports.app = app;
+module.exports.createApp = createApp;
+module.exports.ready = ready;
